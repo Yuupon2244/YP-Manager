@@ -1232,8 +1232,7 @@ async function loadSharedChatViewer() {
             data,
             error
         } =
-            await client.rpc(
-                "get_participant_messages",
+            await installChatCache(client,
                 {
                     p_session_id:
                         sessionId
@@ -1776,3 +1775,69 @@ setInterval(
     },
     3000
 );
+function installChatCache(client, args) {
+
+    const cache =
+        installChatCache.cache ||= new WeakMap();
+
+    const id = args.p_session_id;
+
+    const old = cache.get(client);
+
+    const prior =
+        old && old.id === id
+            ? old
+            : null;
+
+    const state = { id };
+
+    cache.set(client, state);
+
+    return (async () => {
+
+        const { data, error } =
+            await client.rpc(
+                "yp_chat_snapshot_v1",
+                {
+                    p_session_id: id,
+                    p_known: prior?.tag || ""
+                }
+            );
+
+        if (error) {
+            return {
+                data: null,
+                error
+            };
+        }
+
+        const rows =
+            data?.items === null &&
+            prior?.tag === data?.tag
+                ? prior.rows
+                : data?.items;
+
+        if (
+            !Array.isArray(rows) ||
+            !data?.tag
+        ) {
+            return {
+                data: null,
+                error: new Error(
+                    "Invalid comment snapshot"
+                )
+            };
+        }
+
+        state.tag = data.tag;
+        state.rows = rows;
+
+        return {
+            data: JSON.parse(
+                JSON.stringify(rows)
+            ),
+            error: null
+        };
+
+    })();
+}

@@ -725,7 +725,7 @@ async function refreshMessages(force = false) {
         // 参加者読み込みはコメントRPCと独立。どちらかの失敗で他方を止めない。
         const participantPromise = refreshUrlParticipants(sessionId);
         const [messageResult, roomModerators] = await Promise.all([
-            client.rpc("get_participant_messages", { p_session_id: sessionId }),
+            installChatCache(client, { p_session_id: sessionId }),
             getRoomModerators(sessionId)
         ]);
         if (messageResult.error) throw messageResult.error;
@@ -764,6 +764,73 @@ document.addEventListener("visibilitychange", () => {
 
 initializeAuth();
 setInterval(() => refreshMessages(false), 3000);
+
+function installChatCache(client, args) {
+
+    const cache =
+        installChatCache.cache ||= new WeakMap();
+
+    const id = args.p_session_id;
+
+    const old = cache.get(client);
+
+    const prior =
+        old && old.id === id
+            ? old
+            : null;
+
+    const state = { id };
+
+    cache.set(client, state);
+
+    return (async () => {
+
+        const { data, error } =
+            await client.rpc(
+                "yp_chat_snapshot_v1",
+                {
+                    p_session_id: id,
+                    p_known: prior?.tag || ""
+                }
+            );
+
+        if (error) {
+            return {
+                data: null,
+                error
+            };
+        }
+
+        const rows =
+            data?.items === null &&
+            prior?.tag === data?.tag
+                ? prior.rows
+                : data?.items;
+
+        if (
+            !Array.isArray(rows) ||
+            !data?.tag
+        ) {
+            return {
+                data: null,
+                error: new Error(
+                    "Invalid comment snapshot"
+                )
+            };
+        }
+
+        state.tag = data.tag;
+        state.rows = rows;
+
+        return {
+            data: JSON.parse(
+                JSON.stringify(rows)
+            ),
+            error: null
+        };
+
+    })();
+}
 </script>
 </body>
 </html>
